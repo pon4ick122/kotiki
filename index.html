@@ -145,6 +145,31 @@ body.dragging .mini-cat{pointer-events:none}
 .coll .it svg{width:100%;aspect-ratio:1;display:block}
 .sil{filter:brightness(0);opacity:.18}
 
+/* Комнаты и заказы */
+#roomBar{display:flex;gap:8px;align-items:stretch}
+#roomBtn{flex:1;min-width:0;border:0;border-radius:14px;background:#fff;box-shadow:0 3px 0 #0000001a;padding:6px 12px;font:inherit;
+  font-weight:800;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;cursor:pointer}
+#roomName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#roomProg{flex:1;min-width:30px;height:8px;border-radius:4px;background:#f1dccc;overflow:hidden}
+#roomProg i{display:block;height:100%;width:0;background:var(--green);transition:width .3s}
+#roomCnt{font-size:13px;color:var(--muted)}
+#roomBtn.ready{background:#d8f3dc;animation:hint 1s ease-in-out infinite}
+#orderBox{flex:none;width:120px;border-radius:14px;background:#fff;box-shadow:0 3px 0 #0000001a;display:flex;align-items:center;gap:4px;
+  padding:3px 8px 3px 4px;font-weight:900;font-size:12px;line-height:1.15;cursor:pointer}
+#orderBox[hidden]{display:none}
+#orderBox .oc{width:40px;height:40px;flex:none;position:relative}
+#orderBox .oc svg{width:100%;height:100%;display:block}
+#orderBox .oc b{position:absolute;left:-2px;top:-2px;background:var(--gold);color:#fff;border-radius:8px;font-size:10px;padding:0 4px}
+#orderBox.wait{opacity:.6}
+#orderBox.match{box-shadow:inset 0 0 0 3px var(--green)}
+#orderBox.over{background:#b7e4c7}
+.tasks{margin:6px 0}
+.tasks .t{display:flex;justify-content:space-between;gap:8px;background:#fff;border-radius:12px;padding:8px 10px;margin:6px 0;font-weight:800;font-size:14px;text-align:left}
+.tasks .t.ok{background:#d8f3dc;color:#2d6a4f}
+.unlock{background:#fff;border-radius:14px;padding:10px;margin-top:8px;font-size:14px;text-align:left}
+.roomsRow{display:flex;justify-content:center;gap:4px;font-size:20px;margin:6px 0}
+.roomsRow span{opacity:.3}.roomsRow span.on{opacity:1}
+
 /* Fake ad (только для теста на компьютере) */
 .fakead{position:fixed;inset:0;background:#111;color:#fff;z-index:100;display:flex;align-items:center;justify-content:center;
   text-align:center;font-size:20px;font-weight:800;line-height:1.6}
@@ -164,6 +189,10 @@ body.dragging .mini-cat{pointer-events:none}
       </div>
     </div>
     <button class="icon-btn" id="soundBtn" aria-label="Звук">🔊</button>
+  </div>
+  <div id="roomBar">
+    <button id="roomBtn" aria-label="Комната и задания"><span id="roomName">🚪 Прихожая</span><span id="roomProg"><i></i></span><span id="roomCnt">0/2</span></button>
+    <div id="orderBox" hidden></div>
   </div>
   <div id="tip"></div>
   <div id="boardWrap"><div id="grid"></div></div>
@@ -356,14 +385,15 @@ const price = () => { const L = buyLevel(); return Math.ceil(basePrice(L) * Math
 const sellValue = L => Math.ceil(basePrice(L) * 0.25);
 const boosted = () => Date.now() < S.boostUntil;
 const fleas = () => Date.now() < S.debuffUntil;
-function ipsBase() { let t = 0; for (const v of S.grid) if (v > 0) t += income(v); return t; }
+function ipsBase() { let t = 0; for (const v of S.grid) if (v > 0) t += income(v); return t * roomMult(); }
 const mult = () => (boosted() ? 2 : 1) * (fleas() ? 0.5 : 1);
 const ips = () => ipsBase() * mult();
 
 function fresh() {
   const g = Array(N).fill(0); g[11] = 1; g[13] = 1;
   return { coins: 10, grid: g, bought: {}, maxLevel: 1, lastSeen: Date.now(),
-    daily: { day: "", streak: 0 }, sound: true, boostUntil: 0, debuffUntil: 0, merges: 0, playSec: 0 };
+    daily: { day: "", streak: 0 }, sound: true, boostUntil: 0, debuffUntil: 0, merges: 0, playSec: 0,
+    room: 1, st: { gifts: 0, mini: 0, orders: 0 }, roomBase: null, roomShown: 0, order: null, orderAt: 0 };
 }
 function load() {
   try {
@@ -503,6 +533,10 @@ function buy() {
   if (S.coins < p) { sfx.no(); const [x, y] = cellCenter(i); floatText(x, y, "Мало монет", "small"); return; }
   const L = buyLevel();
   S.coins -= p; S.bought[L] = (S.bought[L] || 0) + 1; S.grid[i] = L;
+  if (has("lucky") && L < MAX_L && Math.random() < 0.15) {        // счастливая покупка: котик на уровень выше
+    S.grid[i] = L + 1; const [x, y] = cellCenter(i); floatText(x, y - 20, "🍀 Повезло! +1 уровень", "good");
+    if (L + 1 > S.maxLevel) { S.maxLevel = L + 1; newCatModal(L + 1); }
+  }
   renderCell(i, true); sfx.buy(); updateHUD();
 }
 
@@ -526,6 +560,7 @@ function tapCat(i) {
 
 /* Что лежит в коробке: чаще котик, иногда бонус, иногда пакость */
 function openGift(i) {
+  S.st.gifts++;
   const L = -S.grid[i], r = Math.random(), [x, y] = cellCenter(i), now = Date.now();
   const empty = () => { S.grid[i] = 0; renderCell(i); };
   if (r < 0.6) {                       // 60% — котик
@@ -555,6 +590,7 @@ function openGift(i) {
   updateHUD(); save();
 }
 function spawnGift() {
+  if (!has("gifts")) return;
   if (S.grid.filter(v => v < 0).length >= 2) return;
   const empty = []; S.grid.forEach((v, i) => { if (v === 0) empty.push(i); });
   if (!empty.length) return;
@@ -588,6 +624,7 @@ window.addEventListener("pointermove", e => {
     cells[drag.i].querySelector(".cat").classList.add("lift");
     const L = S.grid[drag.i];
     S.grid.forEach((v, k) => { if (k !== drag.i && v === L && L < MAX_L) cells[k].classList.add("match"); });
+    if (S.order && S.order.L === L) $("#orderBox").classList.add("match");
     const bb = $("#buyBtn"); bb.classList.add("sell");
     $("#buyMini").innerHTML = catSVG(L); $("#buyTxt").innerHTML = "Продать<br><small>отпусти здесь</small>";
     $("#buyPrice").innerHTML = COIN_SVG + fmt(sellValue(L));
@@ -597,6 +634,7 @@ window.addEventListener("pointermove", e => {
     const el = document.elementFromPoint(e.clientX, e.clientY), c = el && el.closest(".cell");
     if (drag.over && drag.over !== c) drag.over.classList.remove("over");
     if (c && c.classList.contains("match")) { c.classList.add("over"); drag.over = c; } else drag.over = null;
+    $("#orderBox").classList.toggle("over", !!(el && el.closest("#orderBox") && $("#orderBox").classList.contains("match")));
   }
 });
 function endDrag(e, cancel) {
@@ -605,12 +643,14 @@ function endDrag(e, cancel) {
   if (!d.moved) { if (!cancel) tapCat(d.i); return; }
   d.ghost.remove(); document.body.classList.remove("dragging");
   cells.forEach(c => c.classList.remove("match", "over"));
+  $("#orderBox").classList.remove("match", "over");
   $("#buyBtn").classList.remove("sell");
   const src = cells[d.i].querySelector(".cat"); if (src) src.classList.remove("lift");
   if (!cancel) {
     const el = document.elementFromPoint(e.clientX, e.clientY);
     const c = el && el.closest(".cell");
     if (el && el.closest("#buyBtn")) sell(d.i);
+    else if (el && el.closest("#orderBox")) dropOnOrder(d.i);
     else if (c) {
       const j = +c.dataset.i, a = S.grid[d.i], b = S.grid[j];
       if (j !== d.i) {
@@ -670,13 +710,13 @@ function newCatModal(L) {
 }
 
 function offlineModal(sec) {
-  const earned = ipsBase() * OFFLINE_RATE * Math.min(sec, OFFLINE_CAP);
+  const earned = ipsBase() * OFFLINE_RATE * Math.min(sec, offCap());
   if (earned < 1) return;
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
   const t = h ? `${h} ч ${m} мин` : `${Math.max(1, m)} мин`;
   modal({
     title: "С возвращением! 😺",
-    body: `Пока тебя не было (${t}), котики намурлыкали:${amountHTML(earned)}${sec > OFFLINE_CAP ? "<small>Котики копят максимум 2 часа — заходи почаще!</small>" : ""}`,
+    body: `Пока тебя не было (${t}), котики намурлыкали:${amountHTML(earned)}${sec > offCap() ? `<small>Котики копят максимум ${offCap() / 3600} часа — заходи почаще!</small>` : ""}`,
     buttons: [
       { text: `📺 Забрать ×3 (${fmt(earned * 3)})`, cls: "violet", ad: true, onClick: () => { S.coins += earned * 3; sfx.coins(); updateHUD(); save(); } },
       { text: "Забрать", cls: "light", onClick: () => { S.coins += earned; sfx.coins(); updateHUD(); save(); } }
@@ -714,6 +754,153 @@ function collectionModal() {
   modal({ title: `Коллекция ${S.maxLevel}/${MAX_L}`, body: html + "</div>", buttons: [{ text: "Закрыть", cls: "light" }] });
 }
 
+
+/* ============ КОМНАТЫ (прогрессия) ============
+   8 комнат. В каждой — 2–3 задания. Прошёл все — переезд: награда, +30% к доходу навсегда
+   и новая механика: коробки, котята, заказы, счастливая покупка, лежанка, копилка. */
+const ROOMS = [
+  { n: "Прихожая", e: "🚪", bg: ["#ffe8d6", "#ffc8dd"], bd: ["#f6c9a3", "#e0a97d"], tasks: [["lvl", 3], ["merges", 5]] },
+  { n: "Кухня",    e: "🍳", bg: ["#fff3c4", "#ffd59e"], bd: ["#f2c48d", "#d9a066"], unlock: "gifts",   tasks: [["lvl", 5], ["gifts", 4], ["merges", 12]] },
+  { n: "Спальня",  e: "🛏️", bg: ["#e9e4ff", "#cfc6ff"], bd: ["#c7b8f5", "#a594e0"], unlock: "mini",    tasks: [["lvl", 7], ["mini", 3], ["gifts", 6]] },
+  { n: "Сад",      e: "🌷", bg: ["#e2f8e6", "#bdeec8"], bd: ["#a8d8a0", "#86bd7d"], unlock: "orders",  tasks: [["lvl", 9], ["orders", 3]] },
+  { n: "Чердак",   e: "📦", bg: ["#f5e7d8", "#e0c8ad"], bd: ["#d1ad86", "#b38b62"], unlock: "lucky",   tasks: [["lvl", 11], ["orders", 5], ["merges", 40]] },
+  { n: "Крыша",    e: "🌙", bg: ["#d6e4ff", "#b3c8f7"], bd: ["#9fb4e0", "#7d93c4"], unlock: "cushion", tasks: [["lvl", 13], ["orders", 8], ["mini", 5]] },
+  { n: "Замок",    e: "🏰", bg: ["#ffe4ee", "#f8bfd4"], bd: ["#e9a8c0", "#cc86a1"], unlock: "bank",    tasks: [["lvl", 15], ["orders", 10], ["gifts", 15]] },
+  { n: "Облака",   e: "☁️", bg: ["#f2fbff", "#d3efff"], bd: ["#b9def0", "#93c3da"], unlock: "heaven",  tasks: [["lvl", 18], ["orders", 15]] }
+];
+const UNLOCK = {
+  gifts:   "🎁 <b>Коробки-сюрпризы!</b> Каждые 30 секунд на поле появляется коробка. Внутри котик, монеты, ускорение… или пакость: блохи и мыши.",
+  mini:    "😺 <b>Котята-непоседы!</b> Иногда по полю бегает котёнок — успей поймать, получишь бонус.",
+  orders:  "📦 <b>Заказы!</b> Соседи просят котика нужного уровня — справа от комнаты. Перетащи такого котика на заказ и получи много монет. Отдать сейчас или растить дальше — решать тебе!",
+  lucky:   "🍀 <b>Счастливая покупка!</b> Иногда купленный котик оказывается на уровень выше.",
+  cushion: "🛋️ <b>Лежанка!</b> Раз в 30 секунд два одинаковых котика сами соединяются.",
+  bank:    "🐷 <b>Копилка!</b> Пока тебя нет, котики копят монеты до 6 часов, а не 2.",
+  heaven:  "✨ <b>Последняя комната!</b> Собери Котобога и выполни заказы небесных соседей."
+};
+const TASK = {
+  lvl:    n => `Получи котика ${n} ур.`,
+  merges: n => `Соедини котиков ${n} раз`,
+  gifts:  n => `Открой ${n} коробок`,
+  mini:   n => `Поймай ${n} котят`,
+  orders: n => `Выполни ${n} заказов`
+};
+const ROOM_BONUS = 1.3;
+const room = () => ROOMS[Math.min(S.room, ROOMS.length) - 1];
+const allDone = () => S.room > ROOMS.length;
+function roomMult() { return Math.pow(ROOM_BONUS, Math.min(S.room, ROOMS.length + 1) - 1); }
+function has(u) { const k = ROOMS.findIndex(r => r.unlock === u); return k >= 0 && S.room >= k + 1; }
+const offCap = () => (has("bank") ? 6 : 2) * 3600;
+function statNow() { return { merges: S.merges, gifts: S.st.gifts, mini: S.st.mini, orders: S.st.orders }; }
+function taskProg([k, n]) {
+  const v = k === "lvl" ? S.maxLevel : (statNow()[k] - (S.roomBase ? S.roomBase[k] || 0 : 0));
+  return Math.max(0, Math.min(n, v));
+}
+const roomReady = () => !allDone() && room().tasks.every(t => taskProg(t) >= t[1]);
+
+function applyRoomLook() {
+  const r = room(), st = document.documentElement.style;
+  st.setProperty("--bg1", r.bg[0]); st.setProperty("--bg2", r.bg[1]);
+  st.setProperty("--board", r.bd[0]); st.setProperty("--board-d", r.bd[1]);
+}
+function roomInit() {
+  if (!S.st) S.st = { gifts: 0, mini: 0, orders: 0 };
+  if (!S.roomBase) S.roomBase = statNow();
+  applyRoomLook();
+}
+function updateRoomBar() {
+  const btn = $("#roomBtn");
+  if (allDone()) {
+    $("#roomName").textContent = "👑 Все комнаты";
+    $("#roomProg i").style.width = "100%"; $("#roomCnt").textContent = `×${fmt(roomMult())}`;
+    btn.classList.remove("ready"); return;
+  }
+  const r = room(), done = r.tasks.filter(t => taskProg(t) >= t[1]).length;
+  $("#roomName").textContent = `${r.e} ${r.n}`;
+  $("#roomProg i").style.width = (done / r.tasks.length * 100) + "%";
+  $("#roomCnt").textContent = `${done}/${r.tasks.length}`;
+  btn.classList.toggle("ready", done === r.tasks.length);
+}
+function roomsRowHTML() {
+  return `<div class="roomsRow">${ROOMS.map((r, k) => `<span class="${k + 1 <= S.room ? "on" : ""}">${r.e}</span>`).join("")}</div>`;
+}
+function roomModal() {
+  if (allDone()) {
+    modal({ title: "Все комнаты пройдены! 👑", body: `${roomsRowHTML()}Твои котики живут везде — от прихожей до облаков.<br>Бонус к доходу: <b>×${fmt(roomMult())}</b>.<br>Заказы соседей продолжаются!`,
+      buttons: [{ text: "Ура!", cls: "light" }] });
+    return;
+  }
+  if (roomReady()) { roomDoneModal(); return; }
+  const r = room(), next = ROOMS[S.room];
+  const list = r.tasks.map(t => { const v = taskProg(t), ok = v >= t[1];
+    return `<div class="t ${ok ? "ok" : ""}"><span>${ok ? "✅" : "▫️"} ${TASK[t[0]](t[1])}</span><span>${t[0] === "lvl" ? S.maxLevel : v}/${t[1]}</span></div>`; }).join("");
+  modal({ title: `${r.e} ${r.n} · комната ${S.room}/${ROOMS.length}`,
+    body: `${roomsRowHTML()}<div class="tasks">${list}</div>Выполни задания — и котики переедут в новую комнату. Награда: монеты и <b>+30% к доходу</b> навсегда.` +
+      (next ? `<div class="unlock">Дальше: ${next.e} <b>${next.n}</b> — там появится что-то новое 👀</div>` : ""),
+    buttons: [{ text: "Понятно", cls: "light" }] });
+}
+function roomDoneModal() {
+  const r = room(), next = ROOMS[S.room];
+  const reward = Math.max(150, Math.round(ipsBase() * 90));
+  S.roomShown = S.room;
+  setTimeout(sfx.fanfare, 150);
+  modal({ title: `${r.e} ${r.n} — пройдено! 🎉`,
+    body: `${roomsRowHTML()}Награда:${amountHTML(reward)}и <b>+30% к доходу</b> навсегда` +
+      (next ? `<div class="unlock">Переезжаем: ${next.e} <b>${next.n}</b><br>${UNLOCK[next.unlock]}</div>` : `<div class="unlock">Это была последняя комната!</div>`),
+    buttons: [{ text: next ? `Переехать ${next.e}` : "Ура! 👑", onClick: () => {
+      S.coins += reward; S.room++; S.roomBase = statNow(); S.roomShown = 0;
+      if (!allDone()) applyRoomLook();
+      if (has("orders") && !S.order) S.orderAt = 0;
+      sfx.coins(); updateTip(); updateHUD(); save();
+    } }] });
+}
+function roomTick() {
+  updateRoomBar();
+  if (roomReady() && S.roomShown !== S.room && !mOpen && !drag) roomDoneModal();
+  // заказы
+  const box = $("#orderBox");
+  if (!has("orders")) { box.hidden = true; return; }
+  box.hidden = false;
+  const now = Date.now();
+  if (S.order && S.order.until && now > S.order.until && !drag) { S.order = null; S.orderAt = 0; }   // заказ ждёт 2 минуты
+  if (!S.order && now >= (S.orderAt || 0)) {
+    const L = Math.max(1, Math.min(MAX_L - 1, S.maxLevel - 1 - Math.floor(Math.random() * 3)));
+    S.order = { L, reward: Math.round(Math.max(basePrice(L) * 2, ipsBase() * 45)), until: now + 120000 };
+    sfx.gift(); save();
+  }
+  if (S.order) {
+    const key = S.order.L + ":" + S.order.reward;
+    if (box.dataset.k !== key) {
+      box.dataset.k = key; box.classList.remove("wait");
+      box.innerHTML = `<span class="oc">${catSVG(S.order.L)}<b>${S.order.L}</b></span><span>Заказ<br>${COIN_SVG.replace("<svg", '<svg width="12" height="12"')}${fmt(S.order.reward)}</span>`;
+    }
+  } else if (box.dataset.k !== "wait") {
+    box.dataset.k = "wait"; box.classList.add("wait"); box.innerHTML = `<span class="oc">📦</span><span>Скоро<br>новый заказ</span>`;
+  }
+}
+function dropOnOrder(i) {
+  const L = S.grid[i], [x, y] = cellCenter(i);
+  if (!S.order) { floatText(x, y, "Заказа пока нет", "small"); return; }
+  if (L !== S.order.L) { sfx.no(); floatText(x, y, `Нужен котик ${S.order.L} ур.`, "bad"); return; }
+  const v = S.order.reward;
+  S.grid[i] = 0; renderCell(i); S.coins += v; S.st.orders++;
+  S.order = null; S.orderAt = Date.now() + 12000;
+  const r = $("#orderBox").getBoundingClientRect(); floatText(r.left + r.width / 2, r.bottom + 10, "📦 +" + fmt(v), "big");
+  sfx.coins(); roomTick(); updateHUD(); save();
+}
+function cushionMerge() {
+  const pos = {};
+  let best = null;
+  S.grid.forEach((v, i) => { if (v > 0 && v < MAX_L) { if (pos[v] !== undefined && (!best || v < best[2])) best = [pos[v], i, v]; else if (pos[v] === undefined) pos[v] = i; } });
+  if (!best) return;
+  const [x, y] = cellCenter(best[1]); floatText(x, y - 24, "🛋️ Лежанка!", "good");
+  merge(best[0], best[1]);
+}
+$("#roomBtn").addEventListener("click", () => { action(); roomModal(); });
+$("#orderBox").addEventListener("click", () => {
+  action(); const r = $("#orderBox").getBoundingClientRect();
+  floatText(r.left + r.width / 2, r.bottom + 10, S.order ? `Перетащи сюда котика ${S.order.L} ур.` : "Скоро новый заказ", "small");
+});
+
 /* ============ КНОПКИ ============ */
 $("#buyBtn").addEventListener("click", buy);
 $("#collBtn").addEventListener("click", () => { action(); collectionModal(); });
@@ -728,11 +915,13 @@ $("#boostBtn").addEventListener("click", () => {
 });
 
 /* ============ ИГРОВОЙ ЦИКЛ ============ */
+let roomT = 0, cushionT = 0;
 let last = performance.now(), hudT = 0, giftT = 0, floatT = 0, saveT = 0, miniT = 15;
 
 /* Маленький котик-бонус: бегает по полю ~7 сек, успей тапнуть */
 let mini = null;
 function spawnMini() {
+  if (!has("mini")) return;
   if (mini || mOpen || document.hidden) return;
   const wrap = $("#boardWrap"), wr = wrap.getBoundingClientRect(), gr = gridEl.getBoundingClientRect();
   const size = gr.width * 0.14, el = document.createElement("div");
@@ -757,7 +946,7 @@ function spawnMini() {
       S.boostUntil = Math.max(Date.now(), S.boostUntil) + 20000; sfx.fanfare();
       floatText(x, y, "😺 ⚡×2 на 20 сек", "good");
     }
-    gone(); updateHUD();
+    S.st.mini++; gone(); updateHUD();
   });
 }
 
@@ -799,6 +988,8 @@ function loop(t) {
   }
   if ((miniT -= dt) <= 0) { miniT = 25 + Math.random() * 25; spawnMini(); }
   if ((saveT += dt) > 5) { saveT = 0; save(); }
+  if ((roomT += dt) > 0.5) { roomT = 0; roomTick(); }
+  if (has("cushion") && (cushionT += dt) > 30 && !drag && !mOpen) { cushionT = 0; cushionMerge(); }
   // подсказка: если игрок долго ничего не делает — подсветить пару
   if (Date.now() - lastAct > 7000 && !drag && !mOpen && !document.querySelector(".cat.hint")) {
     const seen = {};
@@ -826,7 +1017,7 @@ document.addEventListener("contextmenu", e => e.preventDefault());
 (async function start() {
   await Platform.init();
   $("#boostBtn").style.display = adsReady() ? "" : "none";
-  renderAll(); updateTip(); updateHUD();
+  roomInit(); renderAll(); updateTip(); updateHUD();
   Platform.ready();
   dailyCheck();
   const gap = (Date.now() - S.lastSeen) / 1000;
