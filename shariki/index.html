@@ -50,6 +50,7 @@ body{font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;color:var(--ink)
   background:radial-gradient(circle at 32% 28%,#ffffffcc 0,#ffffff00 28%),radial-gradient(circle at 50% 60%,var(--c) 55%,color-mix(in srgb,var(--c),#000 30%) 100%);
   box-shadow:inset 0 -3px 0 #0000002a;display:grid;place-items:center;transition:transform .18s cubic-bezier(.3,1.6,.5,1)}
 .ball.up{transform:translateY(calc(var(--b) * -1.0 - 14px - (var(--cap) - var(--n)) * var(--b)))}
+#board .ball.hid .sym{position:static;font-size:calc(var(--b) * .5);color:#fff}
 .ball .sym{font-size:calc(var(--b) * .42);line-height:1;color:#ffffffe6;text-shadow:0 1px 2px #0006;font-weight:900;pointer-events:none}
 .fly{position:fixed;z-index:50;pointer-events:none}
 
@@ -244,7 +245,7 @@ const THEMES = [
   { id: "planets", name: "Планеты",   price: 500 },
   { id: "gems",    name: "Самоцветы", price: 800 }
 ];
-const CAP = 4;
+let CAP = 4;   // высота колбы: 4, с 31-го уровня — 5 (см. capFor)
 const SAVE_KEY = "shariki_v1";
 let save = { level: 1, coins: 0, theme: "gloss", owned: ["gloss"], sound: true, symbols: false, daily: { day: "", streak: 0 } };
 function loadSave() {
@@ -258,12 +259,21 @@ function colorsFor(level) {
   let n = 3; for (const s of steps) if (level > s) n++;
   return Math.min(n, COLORS.length);
 }
+// прогрессия механик: с 31-го уровня колбы выше (5 шариков);
+// с 15-го каждый 5-й уровень — «тайный»: нижние шарики скрыты «?», пока не окажутся сверху
+const TALL_FROM = 31, MYSTERY_FROM = 15;
+const capFor = level => level >= TALL_FROM ? 5 : 4;
+const isMystery = level => level >= MYSTERY_FROM && level % 5 === 0;
 function rng(seed) {   // mulberry32
   return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
     t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 }
 function isSolved(t) { return t.every(x => x.length === 0 || (x.length === CAP && x.every(b => b === x[0]))); }
 function generate(level) {
+  CAP = capFor(level);
+  return generateWith(level, 2, true);
+}
+function generateWith(level, empties, allowFallback) {
   const n = colorsFor(level);
   let fallback = null;
   for (let attempt = 0; attempt < 40; attempt++) {
@@ -273,14 +283,14 @@ function generate(level) {
     for (let i = balls.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [balls[i], balls[j]] = [balls[j], balls[i]]; }
     const tubes = [];
     for (let i = 0; i < n; i++) tubes.push(balls.slice(i * CAP, i * CAP + CAP));
-    tubes.push([], []);
+    for (let e = 0; e < empties; e++) tubes.push([]);
     // слишком лёгкие раскладки (готовая колба или 3 одинаковых сверху) отбрасываем
     if (tubes.some(t => t.length === CAP && t.every(b => b === t[0]))) continue;
-    if (n > 3 && tubes.some(t => t.length === CAP && t[1] === t[2] && t[2] === t[3])) continue;
+    if (n > 3 && tubes.some(t => t.length === CAP && t[CAP - 3] === t[CAP - 2] && t[CAP - 2] === t[CAP - 1])) continue;
     fallback = fallback || tubes;
     if (solve(tubes, 30000)) return tubes;
   }
-  return fallback;   // почти невозможно; на этот случай есть «+ колба»
+  return allowFallback ? fallback : null;   // почти невозможно; на этот случай есть «+ колба»
 }
 function canMove(t, a, b) {
   if (a === b) return false;
@@ -328,15 +338,20 @@ function solve(start, limit) {
 }
 
 /* ============ СОСТОЯНИЕ ИГРЫ ============ */
+let hid = [];   // сколько нижних шариков в каждой колбе ещё скрыто (тайные уровни)
+const fixHid = () => { hid = tubes.map((t, i) => Math.min(hid[i] || 0, Math.max(0, t.length - 1))); };
 let tubes = [], history = [], sel = -1, undosLeft = 3, extraUsed = false, moves = 0, lastAdAt = 0, levelStartedAt = 0;
 const $ = s => document.querySelector(s);
 const board = $("#board");
 
 function startLevel() {
-  tubes = generate(save.level); history = []; sel = -1; undosLeft = 3; extraUsed = false; moves = 0; levelStartedAt = Date.now();
+  tubes = generate(save.level); hid = isMystery(save.level) ? tubes.map(t => Math.max(0, t.length - 1)) : []; history = []; sel = -1; undosLeft = 3; extraUsed = false; moves = 0; levelStartedAt = Date.now();
   render(); updateHud();
   setTip(save.level === 1 ? "Нажми на колбу, потом на другую — шарик перелетит. Собери в каждой колбе один цвет!" :
-         save.level === 2 ? "Класть можно только на шарик того же цвета или в пустую колбу" : "");
+         save.level === 2 ? "Класть можно только на шарик того же цвета или в пустую колбу" :
+         save.level === TALL_FROM ? "Новое: колбы стали выше — теперь по 5 шариков!" :
+         save.level === MYSTERY_FROM ? "Новое: тайный уровень! Шарики «?» откроются, когда окажутся сверху" :
+         isMystery(save.level) ? "Тайный уровень: шарики «?» откроются, когда окажутся сверху" : "");
 }
 function updateHud() {
   $("#lvl").innerHTML = `Уровень ${save.level}<small>${colorsFor(save.level)} ${plural(colorsFor(save.level), "цвет", "цвета", "цветов")}</small>`;
@@ -377,7 +392,7 @@ function render() {
       const done = t.length === CAP && t.every(x => x === t[0]);
       const up = i === sel ? runLen(t) : 0;
       html += `<div class="tube${done ? " done" : ""}${i === sel ? " sel" : ""}${i >= tubes.length - (extraUsed ? 1 : 0) && extraUsed ? " extra" : ""}" data-i="${i}" style="--n:${t.length}">`;
-      t.forEach((c, k) => { html += ballHTML(c, k >= t.length - up ? "up" : ""); });
+      t.forEach((c, k) => { const ex = k >= t.length - up ? "up" : ""; html += k < (hid[i] || 0) ? `<div class="ball hid ${ex}" style="--c:#7d76a0"><span class="sym">?</span></div>` : ballHTML(c, ex); });
       html += `</div>`;
     }
     html += `</div>`;
@@ -409,7 +424,7 @@ function move(a, b) {
   const fromEls = [...board.querySelectorAll(`.tube[data-i="${a}"] .ball.up`)];
   const fromRects = fromEls.map(el => el.getBoundingClientRect()).reverse();   // сверху вниз
   history.push(tubes.map(x => x.slice()));
-  const n = doMove(tubes, a, b); moves++;
+  const n = doMove(tubes, a, b); moves++; fixHid();
   sel = -1; render();
   // анимация полёта
   const toEls = [...board.querySelectorAll(`.tube[data-i="${b}"] .ball`)].slice(-n).reverse();
@@ -446,7 +461,7 @@ function hasMoves() {
 /* --- кнопки --- */
 $("#tUndo").onclick = () => {
   if (!history.length) return;
-  const doUndo = () => { tubes = history.pop(); sel = -1; render(); updateHud(); sfx.pick(); };
+  const doUndo = () => { tubes = history.pop(); fixHid(); sel = -1; render(); updateHud(); sfx.pick(); };
   if (undosLeft > 0) { undosLeft--; doUndo(); return; }
   modal({ title: "Отмены закончились", body: "<p>Посмотри рекламу — получишь ещё 5 отмен на этот уровень.</p>",
     buttons: [{ text: "📺 +5 отмен", cls: "gold", fn: () => Platform.rewarded(() => { undosLeft = 4; doUndo(); }) }, { text: "Не надо", cls: "ghost" }] });
