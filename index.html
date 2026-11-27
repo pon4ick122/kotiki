@@ -363,7 +363,7 @@ const ips = () => ipsBase() * mult();
 function fresh() {
   const g = Array(N).fill(0); g[11] = 1; g[13] = 1;
   return { coins: 10, grid: g, bought: {}, maxLevel: 1, lastSeen: Date.now(),
-    daily: { day: "", streak: 0 }, sound: true, boostUntil: 0, debuffUntil: 0, merges: 0 };
+    daily: { day: "", streak: 0 }, sound: true, boostUntil: 0, debuffUntil: 0, merges: 0, playSec: 0 };
 }
 function load() {
   try {
@@ -380,6 +380,9 @@ function load() {
 }
 function save() { S.lastSeen = Date.now(); try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} }
 let S = load() || fresh();
+// реклама (любая) — только после 3 минут игры: сначала игрок знакомится с игрой (правила VK 5.1.4.2)
+const AD_AFTER_SEC = 180;
+const adsReady = () => Platform.hasAds() && S.playSec >= AD_AFTER_SEC;
 
 /* ============ ЧИСЛА ============ */
 const SUF = ["", "K", "M", "B", "T", "aa", "ab", "ac", "ad", "ae", "af", "ag"];
@@ -631,7 +634,7 @@ function nextModal() {
   const card = $("#card");
   card.innerHTML = `<h2>${o.title}</h2><div class="mbody">${o.body}</div><div class="mbtns"></div>`;
   const box = card.querySelector(".mbtns");
-  o.buttons.filter(b => !b.ad || Platform.hasAds()).forEach(b => {
+  o.buttons.filter(b => !b.ad || adsReady()).forEach(b => {
     const el = document.createElement("button");
     el.className = "btn " + (b.cls || ""); el.innerHTML = b.text;
     el.onclick = () => {
@@ -661,7 +664,7 @@ function newCatModal(L) {
     buttons: [{ text: "Ура! 🎉" }],
     onClose: () => {
       // межстраничная реклама не чаще раза в 3 минуты, в естественной паузе
-      if (Date.now() - lastInterstitial > 180000) { lastInterstitial = Date.now(); Platform.interstitial(); }
+      if (adsReady() && Date.now() - lastInterstitial > 180000) { lastInterstitial = Date.now(); Platform.interstitial(); }
     }
   });
 }
@@ -684,6 +687,8 @@ function offlineModal(sec) {
 function dailyCheck() {
   const today = new Date().toDateString();
   if (S.daily.day === today) return;
+  // самый первый запуск: без окна подарка, игрок сразу попадает в игру
+  if (!S.daily.day) { S.daily = { day: today, streak: 1 }; save(); return; }
   const yest = new Date(Date.now() - 864e5).toDateString();
   const streak = S.daily.day === yest ? (S.daily.streak % 7) + 1 : 1;
   const reward = Math.max(60, Math.round(ipsBase() * 180)) * streak;
@@ -783,6 +788,8 @@ $("#sideR2").innerHTML = sideCatSVG("#55556e", "#8a8aa3");
 function loop(t) {
   const dt = Math.min(1, (t - last) / 1000); last = t;
   const r = ips(); S.coins += r * dt;
+  if (!document.hidden) S.playSec += dt;
+  $("#boostBtn").style.display = adsReady() ? "" : "none";
   if ((hudT += dt) > 0.1) { hudT = 0; updateHUD(); }
   if ((giftT += dt) > GIFT_EVERY) { giftT = 0; spawnGift(); }
   if ((floatT += dt) > 1.3) {
@@ -818,7 +825,7 @@ document.addEventListener("contextmenu", e => e.preventDefault());
 
 (async function start() {
   await Platform.init();
-  if (!Platform.hasAds()) $("#boostBtn").style.display = "none";
+  $("#boostBtn").style.display = adsReady() ? "" : "none";
   renderAll(); updateTip(); updateHUD();
   Platform.ready();
   dailyCheck();
