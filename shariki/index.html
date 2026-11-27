@@ -546,6 +546,8 @@ function openSettings() {
 function today() { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
 function checkDaily() {
   const t = today(); if (save.daily.day === t) return;
+  // первый запуск: без окна подарка (и без рекламы) — сначала игрок знакомится с игрой
+  if (!save.daily.day) { save.daily = { day: t, streak: 1 }; store(); return; }
   const y = new Date(Date.now() - 864e5); const yest = `${y.getFullYear()}-${y.getMonth() + 1}-${y.getDate()}`;
   const streak = save.daily.day === yest ? Math.min(save.daily.streak + 1, 7) : 1;
   const amount = 20 + streak * 10;
